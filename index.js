@@ -19,6 +19,7 @@ import {
 import { aiPickClient, closestClients } from "./clientPick.js";
 import { clientFromWebhook } from "./clientWebhook.js";
 import { normaliseAddress } from "./addressText.js";
+import { checkTenantPhones } from "./tenantPhone.js";
 import { lookupProperty, lookupFindings, fetchRoofPhoto, propertyEmail } from "./propertyLookup.js";
 
 const REQUIRED_ENV = [
@@ -2797,7 +2798,7 @@ CRITICAL RULES:
 - expenditure-limit is the dollar amount the tradesperson is approved to spend WITHOUT further approval — it comes from a field explicitly framed that way, e.g. "Estimate: Under $500.00", "Expenditure Limit: $330", or "Approval Limit: $500" (use the number as stated — "Under $500.00" means the limit is $500). It is NOT the same as: an "Awarded $X" line (that's Bricks & Agent job-metadata about the work order itself, frequently "$0.00" as a placeholder — never use it), or a dollar figure mentioned inside the issue/description text describing what a specific job or service costs (e.g. "the yearly compliance check is $120+gst" is the job's price, not a spending limit — do not confuse the two even if no separate limit field exists, in which case leave expenditure-limit null). Strip any conditions, notes, or extra text after the amount, e.g. "$330". If the expenditure limit is $0 or zero, return null. If the thread contains more than one limit amount for the same job — e.g. an old/automated work order quoting an outdated limit, followed by a Bara Electrical reply (from workorders@baraelectrical.com.au) stating the correct current limit, followed by the PM agreeing to proceed — use the CORRECTED limit Bara Electrical quoted, not the original/outdated one from the work order. Only the original work order's stale limit should ever be discarded this way; if there's no such correction in the thread, use the limit as stated.
 - confidence is a float 0.0–1.0 rating how confident you are in the overall extraction. 1.0 = all fields clearly present, 0.0 = guessing most fields.
 - notes is any concerns, ambiguities, or flags worth mentioning — e.g. missing fields, conflicting info, unusual job details. Leave null if nothing to flag.
-- tenant-contact must contain phone numbers ONLY — no names, no labels, just the numbers. Only use a number if it is explicitly and unambiguously tied to the tenant (e.g. appears in a Tenant section, is labelled "Tenant Phone"/"Tenant Mobile"/"Contact Number", or immediately follows an inline "contact tenant <name>" style phrase). If you are unsure whether a number belongs to the tenant, leave tenant-contact null. If there are multiple confirmed tenant numbers, separate with commas. Prefer mobile over home numbers. Australian numbers always start with 0 (e.g. 0412 345 678) — always include the leading 0.
+- tenant-contact must contain phone numbers ONLY — no names, no labels, just the numbers. Only use a number if it is explicitly and unambiguously tied to the tenant (e.g. appears in a Tenant section, is labelled "Tenant Phone"/"Tenant Mobile"/"Contact Number", or immediately follows an inline "contact tenant <name>" style phrase). If you are unsure whether a number belongs to the tenant, leave tenant-contact null. If there are multiple confirmed tenant numbers, separate with commas. Prefer mobile over home numbers. Copy each number digit for digit exactly as it is written in the work order, including any +61 or other country code — do NOT convert +61 to 0, add or drop digits, or reformat it; the system converts and formats numbers itself.
 - tenant-email is the tenant's email address. Only include if explicitly labelled as the tenant's email. Leave null if not present or uncertain.
 - property-manager comes from the Property Manager section, OR from an Agency Details section where the manager is listed (e.g. "Manager: Jane Smith"). If there is no dedicated Property Manager/Agency Details section, use whoever issued/sent the work order instead — e.g. an "Issued by NAME" line, a "Maintenance Request Posted By" contact, a person named on a payer line ("NAME - Paid via rental funds on behalf of owner"), or an email sign-off ("Regards, NAME") — since that person is the PM contact even without a labelled section. Use the person's name only, not the agency name.
 - account-to: when the work order names the owner(s), include ALL of them exactly as written, in the format "owners c/o real estate". When it does NOT name an owner, account-to is just the real-estate name on its own — no "c/o", and never a placeholder standing in for the missing name. Writing "Owners c/o Smith Realty", "Owner c/o ...", or "The Owner c/o ..." when no owner was actually given is wrong; the answer there is simply "Smith Realty".
@@ -2919,22 +2920,15 @@ Return ONLY valid JSON with these exact keys:
     parsed["order-number"] = parsed["order-number"].replace(/-1$/, "");
   }
 
-  // Australian mobile numbers are 10 digits starting with 0 — restore a leading 0 the
-  // AI sometimes drops, then normalise spacing to "04xx xxx xxx" regardless of how the
-  // source formatted it (no spaces, dashes, brackets, etc). Numbers that aren't a
-  // standard 10-digit mobile (landlines, partial numbers) are left as-is.
+  // Tenant numbers: the AI copies them as written (+61 included) and the code converts them,
+  // so a digit can't be lost or added in the retyping (job 111445, 24 Nov 2026: +61451653665
+  // came back as 04151653665). Any number that isn't valid, or isn't in the work order at all,
+  // is listed so the job gets a "Check tenant phone" tag.
   if (parsed["tenant-contact"]) {
-    parsed["tenant-contact"] = parsed["tenant-contact"]
-      .split(",")
-      .map(n => {
-        const trimmed = n.trim();
-        let digits = trimmed.replace(/\D/g, "");
-        if (digits.length === 9 && digits.startsWith("4")) digits = "0" + digits;
-        return digits.length === 10 && digits.startsWith("04")
-          ? `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`
-          : trimmed;
-      })
-      .join(", ");
+    const { contact, issues } = checkTenantPhones(parsed["tenant-contact"], textForAI, rawBody);
+    if (issues.length) console.warn(`[job] tenant-contact: ${issues.join("; ")} (AI read "${parsed["tenant-contact"]}")`);
+    parsed["tenant-contact"] = contact;
+    parsed["tenant-contact-issues"] = issues;
   }
 
   const airconUnitTags = (message.categories || []).filter(c => AIRCON_UNIT_TYPE_CATEGORIES.includes(c));
@@ -3417,6 +3411,9 @@ async function pollInbox(mailbox) {
       }
       if (!result["tenant-name"] && !result["tenant-contact"]) {
         preWarnings.push({ tag: "No tenant info", detail: "No tenant name or contact in the work order, and property not stated as vacant" });
+      }
+      if (result["tenant-contact-issues"]?.length) {
+        preWarnings.push({ tag: "Check tenant phone", detail: `Tenant phone written as "${result["tenant-contact"]}": ${result["tenant-contact-issues"].join("; ")}` });
       }
 
       currentCategories = await setJobStatus(mailbox, message.id, currentCategories, CREATING_JOB_CATEGORY);
