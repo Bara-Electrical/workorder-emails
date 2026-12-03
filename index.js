@@ -894,10 +894,44 @@ async function findLocationsAndContacts(clientId) {
 // excluded — Aroflo rejects task creation with "Contact UserID is invalid" for an archived
 // contact's userid, so matching one is worse than not matching at all (falls back to the
 // "PM not in Aroflo" warning path instead of failing the whole job).
+//
+// Work orders often name the PM differently to Aroflo's contact card. Chalk Property's
+// emails say "Firstname Lastname - Chalk Property", which never matched the contact
+// "Firstname Lastname" and left every Chalk job with no PM (office report, 2 Dec 2026).
+// So, in order:
+//   1. the name as written,
+//   2. the name with a trailing " - Agency" / " | Agency" / " (Agency)" / ", Agency" removed,
+//   3. same surname and one first name starting with the other ("Deb" / "Debra").
+// Step 3 is accepted only when exactly one contact fits, so it never guesses between two.
+function pmNameVariants(pmName) {
+  const raw = String(pmName || "").replace(/\s+/g, " ").trim();
+  const stripped = raw
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .replace(/\s+[-–—|]\s+.*$/, "")
+    .replace(/\s*,\s*.*$/, "")
+    .trim();
+  return [raw, stripped].filter((v, i, a) => v && a.indexOf(v) === i);
+}
+
 function matchContact(contacts, pmName) {
   if (!pmName) return null;
-  const nameLower = pmName.toLowerCase();
-  return contacts.find(c => c.archived !== "true" && `${c.givennames} ${c.surname}`.toLowerCase().includes(nameLower)) || null;
+  const live = (contacts || []).filter(c => c.archived !== "true");
+  const full = c => `${c.givennames || ""} ${c.surname || ""}`.replace(/\s+/g, " ").trim().toLowerCase();
+  const variants = pmNameVariants(pmName);
+  for (const v of variants) {
+    const nameLower = v.toLowerCase();
+    const hit = live.find(c => full(c).includes(nameLower));
+    if (hit) return hit;
+  }
+  const parts = variants[variants.length - 1].toLowerCase().split(" ");
+  if (parts.length < 2) return null;
+  const given = parts[0], surname = parts[parts.length - 1];
+  const loose = live.filter(c => {
+    const cg = String(c.givennames || "").trim().toLowerCase().split(" ")[0];
+    const cs = String(c.surname || "").trim().toLowerCase();
+    return cs === surname && cg && (cg.startsWith(given) || given.startsWith(cg));
+  });
+  return loose.length === 1 ? loose[0] : null;
 }
 
 // Candidate names to try when matching a client, from most to least specific:
@@ -1661,7 +1695,16 @@ async function createArofloJob(result, rawEmail, pdfAttachment = null, emailMeta
   }
   // An email-level scheduling-priority tag (Urgent/Urgent - Air Con/ASAP + ETA/Ready to
   // schedule (Specialised)) overrides the task-type default.
-  const substatusId = emailMeta?.substatusTagId || SUBSTATUS_MAP[result["task-type"]] || "Iyc6LyYK"; // default: Ready to schedule
+  const taggedSubstatusId = emailMeta?.substatusTagId || SUBSTATUS_MAP[result["task-type"]] || "Iyc6LyYK"; // default: Ready to schedule
+  // No tenant name or number (and not stated vacant) means nobody can be booked in until the
+  // agency replies, so the job goes to Awaiting confirmation whatever the email was tagged
+  // (office request, 26 Nov 2026). The due date below still follows the tag.
+  const NO_TENANT_SUBSTATUS_ID = "Iyc6LycK"; // 3 Awaiting confirmation (Client)
+  const noTenantInfo = !result["tenant-name"] && !result["tenant-contact"];
+  const substatusId = noTenantInfo ? NO_TENANT_SUBSTATUS_ID : taggedSubstatusId;
+  if (noTenantInfo && taggedSubstatusId !== NO_TENANT_SUBSTATUS_ID) {
+    console.log(`[job] No tenant info — substatus set to Awaiting confirmation instead of ${taggedSubstatusId}`);
+  }
   if (!taskTypeId) {
     const detail = `Unknown task type: "${result["task-type"]}" — task created without a task type`;
     console.warn("[job]", detail);
@@ -1832,13 +1875,16 @@ async function createArofloJob(result, rawEmail, pdfAttachment = null, emailMeta
     warnings.push({ tag: "PM not in Aroflo", detail });
   }
 
-  // Urgent/Urgent - Aircon tags need next-day attention; everything else, ASAP + ETA
-  // included, gets the standard 7-day due date. ASAP + ETA was 2 days until the office asked
-  // for a week — it is kept as its own branch so it can be tuned without touching the others.
-  const URGENT_SUBSTATUS_IDS = ["Iyc6UyMK", "Iyc6UywK"]; // 3 URGENT, URGENT (Air Con)
+  // The Urgent tag needs next-day attention; everything else gets the standard 7-day due
+  // date. Urgent - Air Con was 1 day until the office asked for a week (12 Nov and 3 Dec
+  // 2026); ASAP + ETA was 2 days until the same ask. Each keeps its own branch so it can be
+  // tuned without touching the others. Follows the TAG, not the no-tenant override above.
+  const URGENT_SUBSTATUS_IDS = ["Iyc6UyMK"];             // 3 URGENT
+  const URGENT_AIRCON_SUBSTATUS_ID = "Iyc6UywK";         // URGENT (Air Con)
   const ASAP_SUBSTATUS_ID    = "IycqSycK";                // ASAP + ETA
-  const dueDateOffsetDays = URGENT_SUBSTATUS_IDS.includes(substatusId) ? 1
-    : substatusId === ASAP_SUBSTATUS_ID ? 7
+  const dueDateOffsetDays = URGENT_SUBSTATUS_IDS.includes(taggedSubstatusId) ? 1
+    : taggedSubstatusId === URGENT_AIRCON_SUBSTATUS_ID ? 7
+    : taggedSubstatusId === ASAP_SUBSTATUS_ID ? 7
     : 7;
   const dueDate = afterHours ? perthDateString() : (() => {
     const d = new Date();

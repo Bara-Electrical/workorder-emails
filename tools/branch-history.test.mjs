@@ -30,6 +30,7 @@ const module_ = [
   grab("const STATE_PATTERN", ";\n"),
   grab("function stripUnitWord(address)", "\n}\n"),
   grab("function parseAustralianAddress(address)", "\n}\n"),
+  grab("function pmNameVariants(pmName)", "\n}\n"),
   grab("function matchContact(contacts, pmName)", "\n}\n"),
   grab("function matchLocation(locations, address)", "\n}\n"),
   grab("function pickBranchFromHistory(candidates, address, pmName)", "\n}\n"),
