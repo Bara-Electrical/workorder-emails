@@ -14,7 +14,7 @@ import {
   GateHold, gateMode, gateApplies, carryGateContinue, propertyCheck, upsertGateRecord, pendingDecisions, siteLine, duplicatePrompt,
   NEEDS_DECISION_CATEGORY, STOPPED_CATEGORY, GATE_CONTINUE_CATEGORY,
   ClientHold, clientPickPrompt, dashboardClients, clientContext, gateRecord, carryClientPicked,
-  PICK_CLIENT_CATEGORY, CLIENT_PICKED_CATEGORY,
+  PICK_CLIENT_CATEGORY, CLIENT_PICKED_CATEGORY, pickThreadMessage,
 } from "./gate.js";
 import { aiPickClient, closestClients } from "./clientPick.js";
 import { clientFromWebhook } from "./clientWebhook.js";
@@ -3335,7 +3335,9 @@ async function pollInbox(mailbox) {
   }
   const messages = [...byConversation.values()]
     .sort((a, b) => Math.min(...a.map(m => new Date(m.receivedDateTime))) - Math.min(...b.map(m => new Date(m.receivedDateTime))))
-    .map(group => group.sort((a, b) => new Date(b.receivedDateTime) - new Date(a.receivedDateTime))[0]);
+    // Newest message of the thread, but never an out-of-office auto-reply while a real one
+    // is there (see pickThreadMessage).
+    .map(pickThreadMessage);
   console.log(`[poll] (${mailbox}): ${messages.length} conversation(s) found`);
 
   // Phase 1 (cheap, sequential): drop replies to already-completed threads, and mark the

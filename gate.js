@@ -234,3 +234,22 @@ export async function gateRecord(messageId, { fetchImpl = fetch, env = process.e
   if (!res.ok) throw new Error(`Gate record read failed: ${res.status} ${await res.text()}`);
   return res.json();
 }
+
+// An out-of-office auto-reply ("Automatic reply: Work Order ...") joins the work order's own
+// thread, and as the newest message it used to be the one the poller turned into the job.
+// An Outlook auto-reply carries only the PM's away note, not the work order, so the AI found
+// no task type and AroFlo refused the job with "TaskTypeID was not supplied" (8 Dec 2026).
+// The thread's newest real message is used instead; an auto-reply is used only when it is
+// the thread's only candidate (some agencies' auto-replies quote the work order).
+const AUTO_REPLY_SUBJECT = /^\s*(automatic reply|auto[- ]?reply|autoreply|out of (the )?office)\b/i;
+
+export function isAutoReply(subject) {
+  return AUTO_REPLY_SUBJECT.test(String(subject || ""));
+}
+
+// The message of one thread the poller processes: the newest that isn't an auto-reply,
+// else the newest.
+export function pickThreadMessage(group) {
+  const newestFirst = [...group].sort((a, b) => new Date(b.receivedDateTime) - new Date(a.receivedDateTime));
+  return newestFirst.find(m => !isAutoReply(m.subject)) || newestFirst[0];
+}

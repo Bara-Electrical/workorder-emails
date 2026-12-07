@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as gateExtras from "./gate.js";
 import {
   gateMode, gateApplies, siteLine, propertyCheck, upsertGateRecord, pendingDecisions, GateHold, duplicatePrompt,
   GATE_TEST_CATEGORY, GATE_CONTINUE_CATEGORY, carryGateContinue,
@@ -172,4 +173,24 @@ test("gateRecord: a 404 is no record, other failures throw", async () => {
   assert.equal(await gateRecord("m1", { fetchImpl: f, env }), null);
   assert.equal((await gateRecord("m1", { fetchImpl: f, env })).clientAroFloId, "c");
   await assert.rejects(gateRecord("m1", { fetchImpl: f, env }), /500/);
+});
+
+test("isAutoReply: out-of-office subjects only", () => {
+  const { isAutoReply } = gateExtras;
+  assert.equal(isAutoReply("Automatic reply: Work Order 12762a-1153"), true);
+  assert.equal(isAutoReply("Auto-Reply: Work order"), true);
+  assert.equal(isAutoReply("Out of Office: Work order"), true);
+  assert.equal(isAutoReply("Fw: Work Order 12762a-1153"), false);
+  assert.equal(isAutoReply("RE: Automatic reply received"), false);
+  assert.equal(isAutoReply(undefined), false);
+});
+
+test("pickThreadMessage: newest real message beats a newer auto-reply", () => {
+  const { pickThreadMessage } = gateExtras;
+  const fw   = { id: "fw",   subject: "Fw: Work Order 12762a-1153", receivedDateTime: "2026-12-07T10:32:29Z" };
+  const auto = { id: "auto", subject: "Automatic reply: Work Order 12762a-1153", receivedDateTime: "2026-12-07T23:05:26Z" };
+  const orig = { id: "orig", subject: "Work Order 12762a-1153", receivedDateTime: "2026-12-07T06:43:51Z" };
+  assert.equal(pickThreadMessage([orig, auto, fw]).id, "fw");
+  assert.equal(pickThreadMessage([auto]).id, "auto");
+  assert.equal(pickThreadMessage([orig, fw]).id, "fw");
 });
