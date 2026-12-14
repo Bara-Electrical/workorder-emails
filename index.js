@@ -16,7 +16,7 @@ import {
   ClientHold, clientPickPrompt, dashboardClients, clientContext, gateRecord, carryClientPicked,
   PICK_CLIENT_CATEGORY, CLIENT_PICKED_CATEGORY, pickThreadMessage,
 } from "./gate.js";
-import { aiPickClient, closestClients } from "./clientPick.js";
+import { aiPickClient, closestClients, CLIENT_PICK_MODEL } from "./clientPick.js";
 import { clientFromWebhook } from "./clientWebhook.js";
 import { normaliseAddress } from "./addressText.js";
 import { checkTenantPhones } from "./tenantPhone.js";
@@ -2292,7 +2292,7 @@ async function parsePDF(data) {
 // company logo, which passes the PDF size/aspect-ratio heuristics above, or a signature
 // graphic that arrived as a regular (non-inline) attachment because the message was
 // forwarded/replied to. Batched into a single request to keep cost and latency low —
-// each image is a fraction of a cent at gpt-5-mini rates. Fails open (keeps everything)
+// each image is a fraction of a cent at gpt-6-luna rates. Fails open (keeps everything)
 // so a classifier hiccup never drops a real photo, matching how individual photo
 // download failures elsewhere are just logged rather than blocking the job.
 async function filterRealPhotos(images) {
@@ -2310,7 +2310,7 @@ async function filterRealPhotos(images) {
     ];
 
     const response = await openai.responses.create({
-      model: "gpt-5-mini",
+      model: CLIENT_PICK_MODEL,
       text: { format: { type: "json_object" } },
       input: [{ role: "user", content }],
     });
@@ -2833,7 +2833,7 @@ async function processMessage(message, mailbox = WORKORDERS_EMAIL, onStatus = nu
   if (onStatus) await onStatus(SENDING_TO_AI_CATEGORY);
 
   const responseAI = await openai.responses.create({
-    model: "gpt-5-mini",
+    model: CLIENT_PICK_MODEL,
     text: { format: { type: "json_object" } },
     instructions: `You are a work order extraction system for an electrical company in Australia. Today's date is ${new Date().toLocaleDateString("en-AU", { day: "2-digit", month: "2-digit", year: "numeric" })}.
 
