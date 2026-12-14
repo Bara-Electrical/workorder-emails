@@ -18,7 +18,7 @@
 //
 // It runs on the work order key (OPENAI_10_WORKORDER_EMAILS), as part of reading work orders.
 
-export const PROPERTY_LOOKUP_MODEL = process.env.PROPERTY_LOOKUP_MODEL || "gpt-5-mini";
+export const PROPERTY_LOOKUP_MODEL = process.env.PROPERTY_LOOKUP_MODEL || process.env.WORKORDER_AI_MODEL || "gpt-6-luna";
 
 const WEB_SEARCH_TOOL = { type: "web_search", user_location: { type: "approximate", country: "AU", region: "Western Australia", city: "Perth" } };
 

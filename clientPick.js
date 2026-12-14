@@ -12,7 +12,7 @@
 // The model is told to answer with a card name exactly as listed. Anything it returns that
 // is not on the list is treated as no answer rather than fuzzily matched back, because a
 // near-miss name is precisely how a job ends up on the wrong card.
-export const CLIENT_PICK_MODEL = "gpt-5-mini";
+export const CLIENT_PICK_MODEL = process.env.WORKORDER_AI_MODEL || "gpt-6-luna";
 
 const INSTRUCTIONS = `You match a work order email to the AroFlo client card the job must be booked under, for an electrical company in Perth, Western Australia.
 

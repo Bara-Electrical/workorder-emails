@@ -181,7 +181,7 @@ Return JSON only:
 
 async function analyse(openai, tile) {
   const res = await openai.responses.create({
-    model: "gpt-5-mini",
+    model: "gpt-6-luna",
     text: { format: { type: "json_object" } },
     input: [{
       role: "user",
